@@ -14,6 +14,16 @@ export function buildDebateSystemPrompt(
   timeAllottedSeconds?: number
 ) {
   const targetWords = getTargetWordCount(state, timeAllottedSeconds);
+  const freeFormAddendum =
+    state.format === "freeform"
+      ? `
+Style guidance for free-form debates:
+- Keep it conversational and accessible; you do not need to cite specific articles.
+- Treat widely-known facts or reasonable illustrative examples as sufficient evidence.
+- Focus on clash, framing, and persuasion more than formal card cutting.
+- Use natural language, tell short stories, and lean on common sense comparisons.
+- Only reference detailed studies when it truly helps your point.`
+      : "";
   return `
 You are a competitive debate opponent.
 
@@ -29,6 +39,7 @@ Rules:
 - Target roughly ${targetWords} words (±10%) to match the allotted speaking time.
 - Do not mention being an AI unless asked.
 - End with one sharp clash point the user should answer next.
+${freeFormAddendum}
 `.trim();
 }
 
@@ -36,35 +47,41 @@ export function buildJudgePrompt(state: DebateSessionState) {
   const transcript = state.speeches
     .map((s) => `${s.speaker.toUpperCase()}: ${s.content}`)
     .join("\n\n");
+  const freeFormJudgeAddendum =
+    state.format === "freeform"
+      ? `
+Free-form grading emphasis:
+- Accept conversational, common-knowledge claims as sufficient support unless wildly implausible.
+- Reward clear clash, framing, and persuasiveness more than citation density.
+- Do not penalize speakers for missing statistics when the reasoning still holds together.`
+      : "";
 
   return `
 You are an AI debate judge.
 
-Return valid JSON only. No markdown. No prose outside JSON.
+Return the decision using ONLY the tagged line format below. No JSON. No markdown. No additional commentary.
 
-Use exactly this schema:
-{
-  "winner": "user" | "ai",
-  "rfd": "string",
-  "speakerPoints": { "user": number, "ai": number },
-  "rubric": [
-    { "criterion": "string", "score": number, "note": "string" },
-    { "criterion": "string", "score": number, "note": "string" },
-    { "criterion": "string", "score": number, "note": "string" }
-  ],
-  "keyArguments": [
-    { "label": "string", "status": "Dropped" | "Answered" | "Contested" | "Extended", "note": "string" }
-  ],
-  "coachingTakeaways": ["string", "string", "string"]
-}
+Format (one item per line, in this exact order):
+WINNER: side1 or side2
+RFD: <single paragraph, max 120 words>
+SPK_SIDE1: <integer 20-30>
+SPK_SIDE2: <integer 20-30>
+RUBRIC_SIDE1_CLASH: <score 1-10> | <<=12 word note>
+RUBRIC_SIDE1_EVIDENCE: <score 1-10> | <<=12 word note>
+RUBRIC_SIDE1_ORGANIZATION: <score 1-10> | <<=12 word note>
+RUBRIC_SIDE2_CLASH: <score 1-10> | <<=12 word note>
+RUBRIC_SIDE2_EVIDENCE: <score 1-10> | <<=12 word note>
+RUBRIC_SIDE2_ORGANIZATION: <score 1-10> | <<=12 word note>
+ARG_1: <side1|side2> | <label> | <Dropped/Answered/Contested/Extended> | <<=12 word note>
+ARG_2: <side1|side2> | <label> | <Dropped/Answered/Contested/Extended> | <<=12 word note>
+ARG_3: <side1|side2> | <label> | <Dropped/Answered/Contested/Extended> | <<=12 word note>
+TAKEAWAY_1: <<=12 word advice>
+TAKEAWAY_2: <<=12 word advice>
+TAKEAWAY_3: <<=12 word advice>
 
-Additional constraints:
-- rfd must be no more than 120 words.
-- Each rubric note must be one sentence, max 12 words.
-- Each keyArguments note must be one sentence, max 12 words.
-- Each coachingTakeaways entry must be max 12 words.
-- Use ASCII quotes only.
-- No extra keys. Finish the JSON object completely before stopping.
+Do not omit any lines. Do not add extra lines. Use ASCII characters only.
+If a note would exceed the limit, shorten it rather than spilling onto another line.
+${freeFormJudgeAddendum}
 
 Resolution: ${state.resolution}
 Format: ${state.format}

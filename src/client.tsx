@@ -7,6 +7,7 @@ import type {
   Difficulty,
   Speech,
   JudgeResult,
+  DebateSpeaker,
 } from "./shared";
 
 interface SessionFormState {
@@ -652,57 +653,87 @@ function App() {
       {judgeResult && (
         <section className="panel judge-panel">
           <h2>Judge Verdict</h2>
-          <div className={`verdict-banner ${judgeResult.winner === "user" ? "user" : "ai"}`}>
-            <div>
-              <span>{judgeResult.winner === "user" ? "You win" : "AI wins"}</span>
-              <p>{judgeResult.rfd}</p>
-            </div>
-          </div>
-          <div className="score-grid">
-            <div className="score-card user">
-              <span>Your Speaker Points</span>
-              <strong>{judgeResult.speakerPoints.user.toFixed(1)}</strong>
-            </div>
-            <div className="score-card ai">
-              <span>AI Speaker Points</span>
-              <strong>{judgeResult.speakerPoints.ai.toFixed(1)}</strong>
-            </div>
-          </div>
-          <div className="rubric-grid">
-            {judgeResult.rubric.map((item, index) => (
-              <article key={`${item.criterion}-${index}`} className="rubric-card">
-                <header>
-                  <span>{item.criterion}</span>
-                  <strong>{item.score}/10</strong>
-                </header>
-                <p>{item.note}</p>
-              </article>
-            ))}
-          </div>
-          {judgeResult.keyArguments.length > 0 && (
-            <div className="key-arguments">
-              <h3>Key Arguments</h3>
-              <ul>
-                {judgeResult.keyArguments.map((arg, index) => (
-                  <li key={`${arg.label}-${index}`}>
-                    <span className={`status ${arg.status.toLowerCase()}`}>{arg.status}</span>
-                    <div>
-                      <strong>{arg.label}</strong>
-                      <p>{arg.note}</p>
+          {(() => {
+            const speakerLabels: Record<DebateSpeaker, string> = {
+              side1: "You",
+              side2: "AI",
+            };
+            const speakerOrder: DebateSpeaker[] = ["side1", "side2"];
+            const winnerLabel = speakerLabels[judgeResult.winner] ?? judgeResult.winner;
+            return (
+              <>
+                <div className={`verdict-banner ${judgeResult.winner === "side1" ? "user" : "ai"}`}>
+                  <div>
+                    <span>{winnerLabel} wins</span>
+                    <p>{judgeResult.rfd}</p>
+                  </div>
+                </div>
+                <div className="score-grid">
+                  {speakerOrder.map((side) => (
+                    <div
+                      key={`score-${side}`}
+                      className={`score-card ${side === "side1" ? "user" : "ai"}`}
+                    >
+                      <span>{speakerLabels[side]} Speaker Points</span>
+                      <strong>
+                        {judgeResult.speakerPoints?.[side] !== undefined
+                          ? judgeResult.speakerPoints[side].toFixed(1)
+                          : "–"}
+                      </strong>
                     </div>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-          <div className="takeaways">
-            <h3>Coaching Takeaways</h3>
-            <ul>
-              {judgeResult.coachingTakeaways.map((tip, index) => (
-                <li key={index}>{tip}</li>
-              ))}
-            </ul>
-          </div>
+                  ))}
+                </div>
+                <div className="rubric-grid">
+                  {speakerOrder.map((side) => (
+                    <article key={`rubric-${side}`} className="rubric-card">
+                      <header>
+                        <span>{speakerLabels[side]}</span>
+                      </header>
+                      <ul>
+                        {(judgeResult.rubrics?.[side] ?? []).map((item, index) => (
+                          <li key={`${side}-${item.criterion}-${index}`}>
+                            <div className="rubric-item">
+                              <strong>{item.criterion}</strong>
+                              <span>{item.score}/10</span>
+                            </div>
+                            <p>{item.note}</p>
+                          </li>
+                        ))}
+                      </ul>
+                    </article>
+                  ))}
+                </div>
+                {judgeResult.keyArguments.length > 0 && (
+                  <div className="key-arguments">
+                    <h3>Key Arguments</h3>
+                    <ul>
+                      {judgeResult.keyArguments.map((arg, index) => (
+                        <li key={`${arg.label}-${index}`}>
+                          <span className={`status ${arg.status.toLowerCase()}`}>
+                            {arg.status}
+                          </span>
+                          <div>
+                            <strong>
+                              {speakerLabels[arg.speaker]} — {arg.label}
+                            </strong>
+                            <p>{arg.note}</p>
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+                <div className="takeaways">
+                  <h3>Coaching Takeaways</h3>
+                  <ul>
+                    {judgeResult.coachingTakeaways.map((tip, index) => (
+                      <li key={index}>{tip}</li>
+                    ))}
+                  </ul>
+                </div>
+              </>
+            );
+          })()}
         </section>
       )}
 

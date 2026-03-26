@@ -13,6 +13,23 @@ Cloudflare-native debate practice arena built with Durable Object-backed Agents,
 - **Workers AI** via `createWorkersAI` + `streamText` for debate replies and `generateText` for the judge.
 - **React + esbuild** for a small two-panel chat UI served from Worker assets.
 
+## Assignment components checklist
+The build satisfies the Cloudflare AI assignment requirements front-and-center:
+
+| Requirement (from optional assignment) | Implementation in this repo |
+|-------------|--------------------------|
+| **LLM (Llama&nbsp;3.3 on Workers AI)** | Debate opponent, debate coach, and judge verdicts all run on Workers AI via the `AI` binding and the prompt builders in `src/prompts.ts`. |
+| **Workflow / coordination layer (Workers / Durable Objects)** | The `DebateArenaAgent` Durable Object (`src/server.ts`) coordinates timers, transcripts, coaching hooks, and judge calls, keeping everything consistent per session. |
+| **User input via chat *or* voice** | The React client (`src/client.tsx`) supports typed chat and microphone dictation through the Web Speech API, plus optional TTS playback for AI speeches. |
+| **Memory or state** | All session data (speeches, timers, judge verdicts, coaching notes) persist inside Durable Object state and can be fetched via `/api/sessions/:id/state` to recover after refresh. |
+
+### Compliance call-outs
+1. **LLM:** Workers AI (Llama 3.3 families) is used for every intelligent component, satisfying the LLM requirement explicitly.
+2. **Workflow / coordination:** Cloudflare Durable Objects + the Agents SDK serve as the coordination fabric described in the instructions.
+3. **User input via chat or voice:** Users can type messages, dictate with STT, and listen via TTS, covering both chat and voice modalities.
+4. **Memory / state:** Durable Object storage keeps long-lived debate transcripts, timer context, and judge results for rehydration.
+5. **Repository, README, PROMPTS:** The repo name already starts with `cf_ai_`, this README explains architecture plus run/deploy commands, and `PROMPTS.md` logs every AI prompt used (per assignment instructions).
+
 ## Project structure
 ```
 cf_ai_debate/

@@ -2,28 +2,26 @@ export type DebateFormat = "freeform" | "ld" | "pf";
 export type DebateSide = "pro" | "con" | "aff" | "neg";
 export type Difficulty = "beginner" | "intermediate" | "advanced";
 
-export type JudgeWinner = "user" | "ai";
+export type DebateSpeaker = "side1" | "side2";
 
-export interface JudgeRubricItem {
+export interface PlayerRubricItem {
   criterion: string;
   score: number;
   note: string;
 }
 
 export interface JudgeKeyArgument {
+  speaker: DebateSpeaker;
   label: string;
   status: "Dropped" | "Answered" | "Contested" | "Extended";
   note: string;
 }
 
 export interface JudgeResult {
-  winner: JudgeWinner;
+  winner: DebateSpeaker;
   rfd: string;
-  speakerPoints: {
-    user: number;
-    ai: number;
-  };
-  rubric: JudgeRubricItem[];
+  speakerPoints: Record<DebateSpeaker, number>;
+  rubrics: Record<DebateSpeaker, PlayerRubricItem[]>;
   keyArguments: JudgeKeyArgument[];
   coachingTakeaways: string[];
 }

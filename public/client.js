@@ -25031,44 +25031,68 @@
       ] }),
       judgeResult && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("section", { className: "panel judge-panel", children: [
         /* @__PURE__ */ (0, import_jsx_runtime.jsx)("h2", { children: "Judge Verdict" }),
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: `verdict-banner ${judgeResult.winner === "user" ? "user" : "ai"}`, children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [
-          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: judgeResult.winner === "user" ? "You win" : "AI wins" }),
-          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", { children: judgeResult.rfd })
-        ] }) }),
-        /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "score-grid", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "score-card user", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Your Speaker Points" }),
-            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("strong", { children: judgeResult.speakerPoints.user.toFixed(1) })
-          ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "score-card ai", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "AI Speaker Points" }),
-            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("strong", { children: judgeResult.speakerPoints.ai.toFixed(1) })
-          ] })
-        ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "rubric-grid", children: judgeResult.rubric.map((item, index) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("article", { className: "rubric-card", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("header", { children: [
-            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: item.criterion }),
-            /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("strong", { children: [
-              item.score,
-              "/10"
+        (() => {
+          const speakerLabels = {
+            side1: "You",
+            side2: "AI"
+          };
+          const speakerOrder = ["side1", "side2"];
+          const winnerLabel = speakerLabels[judgeResult.winner] ?? judgeResult.winner;
+          return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
+            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: `verdict-banner ${judgeResult.winner === "side1" ? "user" : "ai"}`, children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [
+              /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { children: [
+                winnerLabel,
+                " wins"
+              ] }),
+              /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", { children: judgeResult.rfd })
+            ] }) }),
+            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "score-grid", children: speakerOrder.map((side) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
+              "div",
+              {
+                className: `score-card ${side === "side1" ? "user" : "ai"}`,
+                children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { children: [
+                    speakerLabels[side],
+                    " Speaker Points"
+                  ] }),
+                  /* @__PURE__ */ (0, import_jsx_runtime.jsx)("strong", { children: judgeResult.speakerPoints?.[side] !== void 0 ? judgeResult.speakerPoints[side].toFixed(1) : "\u2013" })
+                ]
+              },
+              `score-${side}`
+            )) }),
+            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "rubric-grid", children: speakerOrder.map((side) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("article", { className: "rubric-card", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime.jsx)("header", { children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: speakerLabels[side] }) }),
+              /* @__PURE__ */ (0, import_jsx_runtime.jsx)("ul", { children: (judgeResult.rubrics?.[side] ?? []).map((item, index) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("li", { children: [
+                /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "rubric-item", children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime.jsx)("strong", { children: item.criterion }),
+                  /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { children: [
+                    item.score,
+                    "/10"
+                  ] })
+                ] }),
+                /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", { children: item.note })
+              ] }, `${side}-${item.criterion}-${index}`)) })
+            ] }, `rubric-${side}`)) }),
+            judgeResult.keyArguments.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "key-arguments", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime.jsx)("h3", { children: "Key Arguments" }),
+              /* @__PURE__ */ (0, import_jsx_runtime.jsx)("ul", { children: judgeResult.keyArguments.map((arg, index) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("li", { children: [
+                /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: `status ${arg.status.toLowerCase()}`, children: arg.status }),
+                /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("strong", { children: [
+                    speakerLabels[arg.speaker],
+                    " \u2014 ",
+                    arg.label
+                  ] }),
+                  /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", { children: arg.note })
+                ] })
+              ] }, `${arg.label}-${index}`)) })
+            ] }),
+            /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "takeaways", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime.jsx)("h3", { children: "Coaching Takeaways" }),
+              /* @__PURE__ */ (0, import_jsx_runtime.jsx)("ul", { children: judgeResult.coachingTakeaways.map((tip, index) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("li", { children: tip }, index)) })
             ] })
-          ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", { children: item.note })
-        ] }, `${item.criterion}-${index}`)) }),
-        judgeResult.keyArguments.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "key-arguments", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("h3", { children: "Key Arguments" }),
-          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("ul", { children: judgeResult.keyArguments.map((arg, index) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("li", { children: [
-            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: `status ${arg.status.toLowerCase()}`, children: arg.status }),
-            /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [
-              /* @__PURE__ */ (0, import_jsx_runtime.jsx)("strong", { children: arg.label }),
-              /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", { children: arg.note })
-            ] })
-          ] }, `${arg.label}-${index}`)) })
-        ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "takeaways", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("h3", { children: "Coaching Takeaways" }),
-          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("ul", { children: judgeResult.coachingTakeaways.map((tip, index) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("li", { children: tip }, index)) })
-        ] })
+          ] });
+        })()
       ] }),
       statusMessage && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", { className: "status", children: statusMessage })
     ] });

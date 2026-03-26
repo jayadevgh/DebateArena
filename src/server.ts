@@ -11,6 +11,9 @@ import type {
   DebateSide,
   Difficulty,
   JudgeResult,
+  DebateSpeaker,
+  PlayerRubricItem,
+  JudgeKeyArgument,
 } from "./shared";
 import { buildCoachingPrompt, buildDebateSystemPrompt, buildJudgePrompt } from "./prompts";
 
@@ -182,7 +185,7 @@ export class DebateArenaAgent extends Agent<Env, DebateSessionState> {
         text = JSON.stringify(response);
       }
       console.log("RAW_JUDGE_OUTPUT", text);
-      const parsed = safeJsonParse<JudgeResult>(text);
+      const parsed = parseJudgeLines(text);
       if (!parsed || !isJudgeResult(parsed)) {
         throw new Error("Judge response malformed. Please retry.");
       }
@@ -520,13 +523,145 @@ function autoCloseJson(payload: string) {
 function isJudgeResult(payload: unknown): payload is JudgeResult {
   if (!payload || typeof payload !== "object") return false;
   const data = payload as JudgeResult;
-  if (data.winner !== "user" && data.winner !== "ai") return false;
+  if (data.winner !== "side1" && data.winner !== "side2") return false;
   if (typeof data.rfd !== "string") return false;
-  if (!data.speakerPoints || typeof data.speakerPoints.user !== "number" || typeof data.speakerPoints.ai !== "number") {
+  if (
+    !data.speakerPoints ||
+    typeof data.speakerPoints.side1 !== "number" ||
+    typeof data.speakerPoints.side2 !== "number"
+  ) {
     return false;
   }
-  if (!Array.isArray(data.rubric) || !Array.isArray(data.keyArguments) || !Array.isArray(data.coachingTakeaways)) {
+  if (
+    !data.rubrics ||
+    !Array.isArray(data.rubrics.side1) ||
+    !Array.isArray(data.rubrics.side2)
+  ) {
+    return false;
+  }
+  if (!Array.isArray(data.keyArguments) || !Array.isArray(data.coachingTakeaways)) {
     return false;
   }
   return true;
+}
+
+function parseJudgeLines(text: string): JudgeResult | null {
+  if (!text) return null;
+  const lines = text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const tagPattern = /^[A-Z0-9_]+:/;
+  const statusSet = new Set(["Dropped", "Answered", "Contested", "Extended"]);
+  const result = {
+    winner: undefined as DebateSpeaker | undefined,
+    rfd: "",
+    speakerPoints: { side1: 0, side2: 0 } as Record<DebateSpeaker, number>,
+    rubrics: { side1: [] as PlayerRubricItem[], side2: [] as PlayerRubricItem[] },
+    keyArguments: [] as JudgeKeyArgument[],
+    takeaways: [] as string[],
+  };
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (line.startsWith("WINNER:")) {
+      const token = line.slice("WINNER:".length).trim().toLowerCase();
+      if (token === "side2") {
+        result.winner = "side2";
+      } else if (token === "side1") {
+        result.winner = "side1";
+      }
+      continue;
+    }
+
+    if (line.startsWith("RFD:")) {
+      let value = line.slice("RFD:".length).trim();
+      while (i + 1 < lines.length && !tagPattern.test(lines[i + 1])) {
+        value += ` ${lines[i + 1]}`;
+        i += 1;
+      }
+      result.rfd = value.trim();
+      continue;
+    }
+
+    if (line.startsWith("SPK_SIDE1:")) {
+      result.speakerPoints.side1 = Number(line.slice("SPK_SIDE1:".length).trim());
+      continue;
+    }
+
+    if (line.startsWith("SPK_SIDE2:")) {
+      result.speakerPoints.side2 = Number(line.slice("SPK_SIDE2:".length).trim());
+      continue;
+    }
+
+    if (line.startsWith("RUBRIC_")) {
+      const [rawTag, rawPayload] = line.split(":");
+      if (!rawPayload) continue;
+      const tagParts = rawTag.split("_"); // ["RUBRIC","SIDE1","CLASH"]
+      const sideToken = tagParts[1]?.toLowerCase();
+      const speaker: DebateSpeaker | null = sideToken === "side2" ? "side2" : sideToken === "side1" ? "side1" : null;
+      if (!speaker) continue;
+      const criterionRaw = tagParts.slice(2).join(" ");
+      const [scoreToken, noteToken] = rawPayload.split("|").map((part) => part.trim());
+      const score = Number(scoreToken);
+      const note = (noteToken ?? "").trim();
+      result.rubrics[speaker].push({
+        criterion: formatCriterion(criterionRaw),
+        score: Number.isFinite(score) ? score : 0,
+        note,
+      });
+      continue;
+    }
+
+    if (line.startsWith("ARG_")) {
+      const [, payload] = line.split(":");
+      if (!payload) continue;
+      const [speakerToken, label, statusToken, note] = payload.split("|").map((part) => part.trim());
+      const speaker =
+        speakerToken?.toLowerCase() === "side2"
+          ? "side2"
+          : speakerToken?.toLowerCase() === "side1"
+            ? "side1"
+            : null;
+      if (!speaker || !statusSet.has(statusToken ?? "")) continue;
+      result.keyArguments.push({
+        speaker,
+        label: label ?? "",
+        status: statusToken as JudgeKeyArgument["status"],
+        note: note ?? "",
+      });
+      continue;
+    }
+
+    if (line.startsWith("TAKEAWAY_")) {
+      const [, payload] = line.split(":");
+      if (payload) {
+        result.takeaways.push(payload.trim());
+      }
+      continue;
+    }
+  }
+
+  if (!result.winner || !result.rfd) return null;
+  if (
+    !Number.isFinite(result.speakerPoints.side1) ||
+    !Number.isFinite(result.speakerPoints.side2)
+  ) {
+    return null;
+  }
+  return {
+    winner: result.winner,
+    rfd: result.rfd,
+    speakerPoints: result.speakerPoints,
+    rubrics: result.rubrics,
+    keyArguments: result.keyArguments,
+    coachingTakeaways: result.takeaways,
+  };
+}
+
+function formatCriterion(raw: string) {
+  return raw
+    .toLowerCase()
+    .replace(/_/g, " ")
+    .replace(/\b\w/g, (char) => char.toUpperCase());
 }
