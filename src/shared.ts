@@ -1,6 +1,8 @@
 export type DebateFormat = "freeform" | "ld" | "pf";
-export type DebateSide = "pro" | "con" | "aff" | "neg";
+export type DebateSide = "pro" | "con";
 export type Difficulty = "beginner" | "intermediate" | "advanced";
+export type DebateMode = "ai" | "friend";
+export type ParticipantRole = "pro" | "con" | "audience";
 
 export type DebateSpeaker = "side1" | "side2";
 
@@ -38,6 +40,19 @@ export interface Speech {
   nextAction?: string;
 }
 
+export interface SessionParticipant {
+  clientId: string;
+  role: ParticipantRole;
+  joinedAt: number;
+  name?: string;
+}
+
+export interface LiveDraft {
+  role: ParticipantRole;
+  content: string;
+  updatedAt: number;
+}
+
 export interface DebateSessionState {
   sessionId: string;
   resolution: string;
@@ -45,7 +60,18 @@ export interface DebateSessionState {
   side: DebateSide;
   difficulty: Difficulty;
   coachingMode: boolean;
+  mode: DebateMode;
+  speechSeconds: number;
+  timer: {
+    remaining: number;
+    running: boolean;
+    startedBy: ParticipantRole | null;
+  };
   status: "setup" | "live" | "ended";
   speeches: Speech[];
   judgeResult?: JudgeResult | null;
+  participants: SessionParticipant[];
+  currentTurn: ParticipantRole;
+  draft?: LiveDraft | null;
+  liveDrafts?: Partial<Record<ParticipantRole, string>>;
 }

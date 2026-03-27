@@ -8,7 +8,7 @@
     "start": "wrangler dev",
     "build:client": "esbuild src/client.tsx --bundle --outfile=public/client.js --format=iife --target=es2022 --loader:.ts=ts --loader:.tsx=tsx",
     "typecheck": "tsc --noEmit",
-    "deploy": "wrangler deploy"
+    "deploy": "npm run build:client && wrangler deploy"
   },
   "dependencies": {
     "agents": "^0.1.0",

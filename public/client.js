@@ -1113,7 +1113,7 @@
             var dispatcher = resolveDispatcher();
             return dispatcher.useCallback(callback, deps);
           }
-          function useMemo(create, deps) {
+          function useMemo2(create, deps) {
             var dispatcher = resolveDispatcher();
             return dispatcher.useMemo(create, deps);
           }
@@ -1885,7 +1885,7 @@
           exports.useImperativeHandle = useImperativeHandle;
           exports.useInsertionEffect = useInsertionEffect;
           exports.useLayoutEffect = useLayoutEffect;
-          exports.useMemo = useMemo;
+          exports.useMemo = useMemo2;
           exports.useReducer = useReducer;
           exports.useRef = useRef2;
           exports.useState = useState2;
@@ -24467,7 +24467,8 @@
     format: "freeform",
     side: "pro",
     difficulty: "intermediate",
-    coachingMode: false
+    coachingMode: false,
+    mode: "ai"
   };
   var SPEECH_PRESETS = [
     { label: "1 min", seconds: 60 },
@@ -24479,6 +24480,11 @@
   var MIN_CUSTOM_MINUTES = 1;
   var MAX_CUSTOM_MINUTES = 10;
   var PREFERRED_VOICE_NAMES = ["Samantha", "Google US English", "Google UK English", "Victoria"];
+  var TTS_VOICES = [
+    { label: "Alloy (balanced)", value: "alloy" },
+    { label: "Verse (warm)", value: "verse" },
+    { label: "Amber (bright)", value: "amber" }
+  ];
   function pickPreferredVoice(voices) {
     for (const preferred of PREFERRED_VOICE_NAMES) {
       const exact = voices.find((voice) => voice.name === preferred);
@@ -24492,6 +24498,17 @@
   }
   function App() {
     const [form, setForm] = (0, import_react.useState)(defaultForm);
+    const [clientId] = (0, import_react.useState)(() => {
+      if (typeof window === "undefined") {
+        return crypto.randomUUID();
+      }
+      const stored = window.localStorage.getItem("debatearena:clientId");
+      if (stored)
+        return stored;
+      const id = crypto.randomUUID();
+      window.localStorage.setItem("debatearena:clientId", id);
+      return id;
+    });
     const [session, setSession] = (0, import_react.useState)(null);
     const [transcript, setTranscript] = (0, import_react.useState)([]);
     const [input, setInput] = (0, import_react.useState)("");
@@ -24502,18 +24519,109 @@
     const [customMinutes, setCustomMinutes] = (0, import_react.useState)(2);
     const [userTimerRunning, setUserTimerRunning] = (0, import_react.useState)(false);
     const [userTimerRemaining, setUserTimerRemaining] = (0, import_react.useState)(speechDuration);
+    const [aiTimerRemaining, setAiTimerRemaining] = (0, import_react.useState)(0);
+    const [aiTimerTotal, setAiTimerTotal] = (0, import_react.useState)(0);
+    const [aiTimerRunning, setAiTimerRunning] = (0, import_react.useState)(false);
     const [audioMode, setAudioMode] = (0, import_react.useState)(false);
     const [isRecording, setIsRecording] = (0, import_react.useState)(false);
-    const recognitionRef = (0, import_react.useRef)(null);
-    const [speechRecognitionSupported, setSpeechRecognitionSupported] = (0, import_react.useState)(true);
-    const [voices, setVoices] = (0, import_react.useState)([]);
-    const [voiceName, setVoiceName] = (0, import_react.useState)("");
+    const isRecordingRef = (0, import_react.useRef)(false);
+    const wsRecognitionRef = (0, import_react.useRef)(null);
+    const wsFinalTextRef = (0, import_react.useRef)("");
+    const wsActiveRef = (0, import_react.useRef)(false);
+    const [audioCaptureSupported, setAudioCaptureSupported] = (0, import_react.useState)(true);
+    const [isTranscribing, setIsTranscribing] = (0, import_react.useState)(false);
+    const mediaStreamRef = (0, import_react.useRef)(null);
+    const mediaRecorderRef = (0, import_react.useRef)(null);
+    const audioChunksRef = (0, import_react.useRef)([]);
+    const aiAudioRef = (0, import_react.useRef)(null);
+    const aiTimerIntervalRef = (0, import_react.useRef)(null);
+    const liveDraftRef = (0, import_react.useRef)("");
+    const [localLiveDraft, setLocalLiveDraft] = (0, import_react.useState)("");
+    const recordingMimeTypeRef = (0, import_react.useRef)("audio/webm");
+    const rollingTimerRef = (0, import_react.useRef)(null);
+    const rollingStateRef = (0, import_react.useRef)({
+      inFlight: false,
+      pending: false,
+      seq: 0,
+      latestApplied: 0
+    });
     const [aiSpeaking, setAiSpeaking] = (0, import_react.useState)(false);
+    const [ttsVoice, setTtsVoice] = (0, import_react.useState)("alloy");
+    const [autoSubmitRequested, setAutoSubmitRequested] = (0, import_react.useState)(false);
+    const [joinCode, setJoinCode] = (0, import_react.useState)("");
+    const [isJoining, setIsJoining] = (0, import_react.useState)(false);
+    const initialSessionCheckRef = (0, import_react.useRef)(false);
+    const [coachVisibility, setCoachVisibility] = (0, import_react.useState)(() => {
+      if (typeof window === "undefined") {
+        return { side1: true, side2: true };
+      }
+      try {
+        const stored = window.localStorage.getItem("debatearena:coach-visibility");
+        if (stored) {
+          const parsed = JSON.parse(stored);
+          return {
+            side1: parsed.side1 !== false,
+            side2: parsed.side2 !== false
+          };
+        }
+      } catch {
+      }
+      return { side1: true, side2: true };
+    });
+    const toggleCoachVisibility = (0, import_react.useCallback)((speaker) => {
+      setCoachVisibility((prev) => {
+        const next = { ...prev, [speaker]: !prev[speaker] };
+        if (typeof window !== "undefined") {
+          window.localStorage.setItem("debatearena:coach-visibility", JSON.stringify(next));
+        }
+        return next;
+      });
+    }, []);
     const hasSession = Boolean(session);
+    const myParticipant = (0, import_react.useMemo)(
+      () => session?.participants?.find((p) => p.clientId === clientId),
+      [session, clientId]
+    );
+    const myRole = myParticipant?.role ?? null;
+    const isFriendMode = session?.mode === "friend";
+    const isAudience = myRole === "audience";
+    const userRole = (0, import_react.useMemo)(() => {
+      if (!session)
+        return "pro";
+      if (!isFriendMode)
+        return session.side;
+      if (myRole === "con")
+        return "con";
+      return "pro";
+    }, [session, isFriendMode, myRole]);
+    const isMyTurn = !session || (session.mode === "friend" ? myRole === session.currentTurn : session.currentTurn === session.side);
+    const canControl = !session || (session.mode === "friend" ? myRole === session.currentTurn && !isAudience : session.currentTurn === session.side);
+    const shareLink = (0, import_react.useMemo)(() => {
+      if (!session)
+        return "";
+      if (typeof window === "undefined")
+        return "";
+      const url = new URL(window.location.href);
+      url.searchParams.set("session", session.sessionId);
+      return url.toString();
+    }, [session]);
     (0, import_react.useEffect)(() => {
-      setUserTimerRunning(false);
-      setUserTimerRemaining(speechDuration);
-    }, [speechDuration]);
+      if (session?.timer) {
+        setUserTimerRunning(session.timer.running);
+        setUserTimerRemaining(session.timer.remaining);
+      } else {
+        setUserTimerRunning(false);
+        setUserTimerRemaining(speechDuration);
+      }
+    }, [session?.sessionId, session?.timer?.running, speechDuration]);
+    (0, import_react.useEffect)(() => {
+      if (!session?.speechSeconds)
+        return;
+      if (session.speechSeconds !== speechDuration) {
+        setSpeechDuration(session.speechSeconds);
+        setCustomMinutes(Math.round(session.speechSeconds / 60));
+      }
+    }, [session?.speechSeconds]);
     (0, import_react.useEffect)(() => {
       const minutes = Math.round(speechDuration / 60);
       setCustomMinutes((prev) => {
@@ -24523,19 +24631,24 @@
       });
     }, [speechDuration]);
     (0, import_react.useEffect)(() => {
-      if (!userTimerRunning)
+      if (!session?.timer?.running || !session.sessionId)
         return;
+      const starter = session.timer.startedBy;
+      const shouldSendTick = starter && myRole ? starter === myRole : session.mode !== "friend";
+      const sessionId = session.sessionId;
       const id = window.setInterval(() => {
-        setUserTimerRemaining((prev) => {
-          if (prev <= 0) {
-            clearInterval(id);
-            return 0;
-          }
-          return prev - 1;
-        });
+        setUserTimerRemaining((prev) => Math.max(0, prev - 1));
+        if (shouldSendTick) {
+          void fetch(`/api/sessions/${sessionId}/settings`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ timerCommand: "tick" })
+          }).catch(() => {
+          });
+        }
       }, 1e3);
       return () => clearInterval(id);
-    }, [userTimerRunning]);
+    }, [myRole, session?.mode, session?.sessionId, session?.timer?.running, session?.timer?.startedBy]);
     const refreshTranscript = (0, import_react.useCallback)(async () => {
       if (!session)
         return;
@@ -24552,65 +24665,59 @@
         console.error("Failed to refresh transcript", error);
       }
     }, [session]);
+    const loadSessionState = (0, import_react.useCallback)(
+      async (sessionId) => {
+        const resp = await fetch(`/api/sessions/${sessionId}/state`);
+        if (!resp.ok) {
+          throw new Error("Session not found or no longer active.");
+        }
+        const state = await resp.json();
+        setSession(state);
+        setTranscript(state.speeches);
+        setJudgeResult(state.judgeResult ?? null);
+        setForm({
+          resolution: state.resolution,
+          format: state.format,
+          side: state.side,
+          difficulty: state.difficulty,
+          coachingMode: state.coachingMode,
+          mode: state.mode
+        });
+      },
+      []
+    );
     (0, import_react.useEffect)(() => {
       refreshTranscript();
     }, [refreshTranscript]);
     (0, import_react.useEffect)(() => {
-      if (!audioMode) {
-        if (recognitionRef.current) {
-          recognitionRef.current.stop();
-          recognitionRef.current = null;
-        }
-        setIsRecording(false);
-        setUserTimerRunning(false);
-        if ("speechSynthesis" in window) {
-          window.speechSynthesis.cancel();
-        }
-        setAiSpeaking(false);
+      const sessionId = session?.sessionId;
+      if (!sessionId)
         return;
-      }
-      const SpeechRecognitionCtor = window.SpeechRecognition || window.webkitSpeechRecognition;
-      if (!SpeechRecognitionCtor) {
-        setSpeechRecognitionSupported(false);
-        return;
-      }
-      setSpeechRecognitionSupported(true);
-      const recognition = new SpeechRecognitionCtor();
-      recognition.lang = "en-US";
-      recognition.continuous = true;
-      recognition.interimResults = true;
-      recognition.onresult = (event) => {
-        const transcript2 = Array.from(event.results).map((result) => result[0].transcript).join(" ").trim();
-        setInput(transcript2);
-      };
-      recognition.onerror = () => {
-        setIsRecording(false);
-        recognition.stop();
-      };
-      recognitionRef.current = recognition;
-      return () => recognition.stop();
-    }, [audioMode]);
-    (0, import_react.useEffect)(() => {
-      if (typeof window === "undefined" || !("speechSynthesis" in window))
-        return;
-      const synth = window.speechSynthesis;
-      const updateVoices = () => {
-        const available = synth.getVoices();
-        if (!available.length)
-          return;
-        setVoices(available);
-        setVoiceName((prev) => {
-          if (prev && available.some((voice) => voice.name === prev)) {
-            return prev;
-          }
-          const preferred = pickPreferredVoice(available);
-          return preferred?.name ?? available[0].name;
+      const id = window.setInterval(() => {
+        loadSessionState(sessionId).catch(() => {
         });
-      };
-      updateVoices();
-      synth.addEventListener("voiceschanged", updateVoices);
-      return () => synth.removeEventListener("voiceschanged", updateVoices);
-    }, []);
+      }, 2e3);
+      return () => window.clearInterval(id);
+    }, [session?.sessionId, loadSessionState]);
+    (0, import_react.useEffect)(() => {
+      if (form.mode === "friend" && form.side !== "pro") {
+        setForm((prev) => ({ ...prev, side: "pro" }));
+      }
+    }, [form.mode, form.side]);
+    (0, import_react.useEffect)(() => {
+      if (initialSessionCheckRef.current)
+        return;
+      initialSessionCheckRef.current = true;
+      const params = new URLSearchParams(window.location.search);
+      const sessionId = params.get("session");
+      if (sessionId) {
+        setJoinCode(sessionId);
+        loadSessionState(sessionId).catch((error) => {
+          console.error("Failed to join session from URL", error);
+          setStatusMessage("Unable to join session from link.");
+        });
+      }
+    }, [loadSessionState]);
     const handleCreateSession = (0, import_react.useCallback)(
       async (event) => {
         event.preventDefault();
@@ -24632,7 +24739,8 @@
             format: nextSession.format,
             side: nextSession.side,
             difficulty: nextSession.difficulty,
-            coachingMode: nextSession.coachingMode
+            coachingMode: nextSession.coachingMode,
+            mode: nextSession.mode
           });
           setTranscript([]);
           setStatusMessage(null);
@@ -24644,103 +24752,662 @@
       },
       [form, speechDuration]
     );
-    const handlePresetDuration = (0, import_react.useCallback)((seconds) => {
-      setSpeechDuration(seconds);
-    }, []);
+    const handleJoinSession = (0, import_react.useCallback)(
+      async (event) => {
+        event.preventDefault();
+        if (!joinCode.trim())
+          return;
+        setIsJoining(true);
+        setStatusMessage("Joining session...");
+        try {
+          await loadSessionState(joinCode.trim());
+          setStatusMessage(null);
+        } catch (error) {
+          setStatusMessage(error.message);
+        } finally {
+          setIsJoining(false);
+        }
+      },
+      [joinCode, loadSessionState]
+    );
+    const joinSessionAs = (0, import_react.useCallback)(
+      async (role) => {
+        if (!session)
+          return;
+        try {
+          const resp = await fetch(`/api/sessions/${session.sessionId}/join`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ clientId, role })
+          });
+          if (!resp.ok) {
+            const payload = await resp.json().catch(() => null);
+            throw new Error(payload?.error ?? "Unable to join side.");
+          }
+          await loadSessionState(session.sessionId);
+          setStatusMessage(null);
+        } catch (error) {
+          setStatusMessage(error.message);
+        }
+      },
+      [clientId, loadSessionState, session]
+    );
+    const pushSpeechSeconds = (0, import_react.useCallback)(
+      async (seconds) => {
+        if (!session)
+          return;
+        try {
+          await fetch(`/api/sessions/${session.sessionId}/settings`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ speechSeconds: seconds })
+          });
+        } catch (error) {
+          console.error("Failed to sync timer length", error);
+        }
+      },
+      [session]
+    );
+    const pushDraft = (0, import_react.useCallback)(
+      async (content, roleOverride) => {
+        if (!session || session.mode !== "friend")
+          return;
+        const roleToUse = roleOverride ?? myRole;
+        if (!roleToUse || roleToUse === "audience")
+          return;
+        try {
+          await fetch(`/api/sessions/${session.sessionId}/draft`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ role: roleToUse, content })
+          });
+        } catch (error) {
+          console.error("Failed to sync draft", error);
+        }
+      },
+      [myRole, session]
+    );
+    const handlePresetDuration = (0, import_react.useCallback)(
+      (seconds) => {
+        setSpeechDuration(seconds);
+        if (session) {
+          void pushSpeechSeconds(seconds);
+        }
+      },
+      [session, pushSpeechSeconds]
+    );
     const handleCustomMinutesChange = (0, import_react.useCallback)(
       (minutes) => {
         if (Number.isNaN(minutes))
           return;
         const clamped = Math.min(MAX_CUSTOM_MINUTES, Math.max(MIN_CUSTOM_MINUTES, minutes));
         setCustomMinutes(clamped);
-        setSpeechDuration(clamped * 60);
+        const seconds = clamped * 60;
+        setSpeechDuration(seconds);
+        if (session) {
+          void pushSpeechSeconds(seconds);
+        }
       },
-      []
+      [session, pushSpeechSeconds]
     );
+    (0, import_react.useEffect)(() => {
+      if (!session || session.mode !== "friend")
+        return;
+      if (!myRole || myRole === "audience")
+        return;
+      if (!canControl)
+        return;
+      const id = window.setTimeout(() => {
+        void pushDraft(input.trim());
+      }, 500);
+      return () => window.clearTimeout(id);
+    }, [session, myRole, canControl, input, pushDraft]);
     const startUserTimer = (0, import_react.useCallback)(() => {
-      setUserTimerRemaining(speechDuration);
+      if (!session || !session.timer)
+        return;
+      if (session.timer.running)
+        return;
+      const remaining = session.timer.remaining ?? session.speechSeconds;
+      setUserTimerRemaining(remaining);
       setUserTimerRunning(true);
-    }, [speechDuration]);
-    const pauseUserTimer = (0, import_react.useCallback)(() => {
-      setUserTimerRunning(false);
-    }, []);
-    const resetUserTimer = (0, import_react.useCallback)(() => {
-      setUserTimerRunning(false);
-      setUserTimerRemaining(speechDuration);
-    }, [speechDuration]);
-    const handleToggleRecording = (0, import_react.useCallback)(() => {
-      if (!audioMode)
+      void fetch(`/api/sessions/${session.sessionId}/settings`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          timerCommand: "start",
+          timerContext: { role: myRole }
+        })
+      }).catch(() => {
+      });
+    }, [myRole, session]);
+    const submitUserTimer = (0, import_react.useCallback)(() => {
+      if (!session)
         return;
-      if (!speechRecognitionSupported)
-        return;
-      const recognition = recognitionRef.current;
-      if (!recognition)
-        return;
-      if (isRecording) {
-        recognition.stop();
-        setIsRecording(false);
-        pauseUserTimer();
-      } else {
-        recognition.start();
-        setIsRecording(true);
-        startUserTimer();
+      void fetch(`/api/sessions/${session.sessionId}/settings`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          timerCommand: "submit"
+        })
+      }).catch(() => {
+      });
+    }, [session]);
+    const stopAiTimer = (0, import_react.useCallback)(() => {
+      if (aiTimerIntervalRef.current) {
+        window.clearInterval(aiTimerIntervalRef.current);
+        aiTimerIntervalRef.current = null;
       }
-    }, [audioMode, isRecording, pauseUserTimer, speechRecognitionSupported, startUserTimer]);
+      setAiTimerRunning(false);
+      setAiTimerRemaining(0);
+      setAiTimerTotal(0);
+    }, []);
+    const startAiTimer = (0, import_react.useCallback)(
+      (seconds) => {
+        stopAiTimer();
+        const clamped = Math.max(5, Math.min(600, Math.round(seconds)));
+        setAiTimerTotal(clamped);
+        setAiTimerRemaining(clamped);
+        setAiTimerRunning(true);
+        aiTimerIntervalRef.current = window.setInterval(() => {
+          setAiTimerRemaining((prev) => {
+            if (prev <= 1) {
+              if (aiTimerIntervalRef.current) {
+                window.clearInterval(aiTimerIntervalRef.current);
+                aiTimerIntervalRef.current = null;
+              }
+              setAiTimerRunning(false);
+              return 0;
+            }
+            return prev - 1;
+          });
+        }, 1e3);
+      },
+      [stopAiTimer]
+    );
+    (0, import_react.useEffect)(() => stopAiTimer, [stopAiTimer]);
+    const stopAiSpeech = (0, import_react.useCallback)(() => {
+      if (aiAudioRef.current) {
+        aiAudioRef.current.pause();
+        aiAudioRef.current.src = "";
+        aiAudioRef.current = null;
+      }
+      if (typeof window !== "undefined" && "speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+      }
+      stopAiTimer();
+      setAiSpeaking(false);
+    }, [stopAiTimer]);
     const speakAiReply = (0, import_react.useCallback)(
-      (text) => {
+      async (text) => {
         if (!audioMode || !text.trim())
           return;
-        const synth = window.speechSynthesis;
-        if (!synth)
-          return;
-        synth.cancel();
-        const utterance = new SpeechSynthesisUtterance(text);
-        const selectedVoice = voices.find((voice) => voice.name === voiceName) ?? pickPreferredVoice(voices);
-        if (selectedVoice) {
-          utterance.voice = selectedVoice;
-        }
-        utterance.rate = 0.7;
-        utterance.pitch = 1;
-        utterance.onend = () => setAiSpeaking(false);
-        utterance.onerror = () => setAiSpeaking(false);
+        stopAiSpeech();
         setAiSpeaking(true);
-        synth.speak(utterance);
+        const wordCount = text.trim().split(/\s+/).length;
+        const estimatedSeconds = Math.max(5, Math.round(wordCount / 60 * 60));
+        startAiTimer(estimatedSeconds);
+        try {
+          const resp = await fetch("/api/audio/tts", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ text, voice: ttsVoice })
+          });
+          if (!resp.ok) {
+            throw new Error("Remote TTS failed");
+          }
+          const data = await resp.json();
+          if (!data.audioBase64) {
+            throw new Error("Remote TTS returned no audio");
+          }
+          const audio = new Audio(`data:${data.mimeType ?? "audio/mpeg"};base64,${data.audioBase64}`);
+          aiAudioRef.current = audio;
+          audio.onended = () => {
+            setAiSpeaking(false);
+            stopAiTimer();
+          };
+          audio.onerror = () => {
+            setAiSpeaking(false);
+            aiAudioRef.current = null;
+            stopAiTimer();
+          };
+          await audio.play();
+        } catch (error) {
+          console.error("TTS playback failed", error);
+          if (typeof window !== "undefined" && "speechSynthesis" in window) {
+            const synth = window.speechSynthesis;
+            synth.cancel();
+            const utterance = new SpeechSynthesisUtterance(text);
+            const voice = pickPreferredVoice(synth.getVoices());
+            if (voice)
+              utterance.voice = voice;
+            utterance.rate = 0.85;
+            utterance.onend = () => {
+              setAiSpeaking(false);
+              stopAiTimer();
+            };
+            utterance.onerror = () => {
+              setAiSpeaking(false);
+              stopAiTimer();
+            };
+            synth.speak(utterance);
+            return;
+          }
+          setAiSpeaking(false);
+          stopAiTimer();
+        }
       },
-      [audioMode, voiceName, voices]
+      [audioMode, startAiTimer, stopAiSpeech, stopAiTimer, ttsVoice]
     );
-    const stopAiSpeech = (0, import_react.useCallback)(() => {
-      if (!audioMode)
-        return;
-      if (!("speechSynthesis" in window))
-        return;
-      window.speechSynthesis.cancel();
-      setAiSpeaking(false);
-    }, [audioMode]);
     const formatSeconds = (seconds) => {
       const mins = Math.floor(seconds / 60);
       const secs = seconds % 60;
       return `${mins}:${secs.toString().padStart(2, "0")}`;
     };
+    const pushLiveChunk = (0, import_react.useCallback)(
+      (text) => {
+        setInput(text);
+        setLocalLiveDraft(text);
+        liveDraftRef.current = text;
+        if (session?.mode === "friend" && myRole && myRole !== "audience") {
+          void fetch(`/api/sessions/${session.sessionId}/live-chunk`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ role: myRole, text })
+          }).catch(() => {
+          });
+        }
+      },
+      [myRole, session?.mode, session?.sessionId]
+    );
+    const startWebSpeech = (0, import_react.useCallback)(() => {
+      if (typeof window === "undefined")
+        return false;
+      const SR = window.SpeechRecognition ?? window.webkitSpeechRecognition ?? null;
+      if (!SR)
+        return false;
+      try {
+        const recognition = new SR();
+        recognition.continuous = true;
+        recognition.interimResults = true;
+        recognition.lang = "en-US";
+        wsFinalTextRef.current = "";
+        recognition.onresult = (event) => {
+          let interim = "";
+          for (let i = event.resultIndex; i < event.results.length; i++) {
+            if (event.results[i].isFinal) {
+              wsFinalTextRef.current += event.results[i][0].transcript + " ";
+            } else {
+              interim += event.results[i][0].transcript;
+            }
+          }
+          const combined = (wsFinalTextRef.current + interim).trim();
+          if (combined)
+            pushLiveChunk(combined);
+        };
+        recognition.onerror = (event) => {
+          if (event.error !== "no-speech" && event.error !== "aborted") {
+            console.error("[WebSpeech] error:", event.error);
+          }
+        };
+        recognition.start();
+        wsRecognitionRef.current = recognition;
+        wsActiveRef.current = true;
+        return true;
+      } catch {
+        return false;
+      }
+    }, [pushLiveChunk]);
+    const stopWebSpeech = (0, import_react.useCallback)(() => {
+      if (wsRecognitionRef.current) {
+        try {
+          wsRecognitionRef.current.stop();
+        } catch {
+        }
+        wsRecognitionRef.current = null;
+      }
+      wsActiveRef.current = false;
+    }, []);
+    const requestTranscription = (0, import_react.useCallback)(async (blob) => {
+      const formData = new FormData();
+      formData.append("audio", blob, `speech-${Date.now()}.webm`);
+      const resp = await fetch("/api/audio/stt", {
+        method: "POST",
+        body: formData
+      });
+      if (!resp.ok) {
+        const rawBody = await resp.text();
+        let message = rawBody || "Transcription failed.";
+        try {
+          const data2 = JSON.parse(rawBody);
+          if (data2.error) {
+            message = data2.error;
+          }
+        } catch {
+        }
+        throw new Error(message);
+      }
+      const data = await resp.json();
+      return data.text?.trim() ?? "";
+    }, []);
+    const applyLiveTranscript = (0, import_react.useCallback)(
+      (text) => {
+        if (!text)
+          return;
+        pushLiveChunk(text);
+      },
+      [pushLiveChunk]
+    );
+    const resetRollingState = (0, import_react.useCallback)(() => {
+      rollingStateRef.current.inFlight = false;
+      rollingStateRef.current.pending = false;
+      rollingStateRef.current.seq = 0;
+      rollingStateRef.current.latestApplied = 0;
+    }, []);
+    const cancelRollingSchedule = (0, import_react.useCallback)(() => {
+      if (rollingTimerRef.current) {
+        window.clearTimeout(rollingTimerRef.current);
+        rollingTimerRef.current = null;
+      }
+    }, []);
+    const recordingSessionRef = (0, import_react.useRef)(0);
+    const runRollingTranscription = (0, import_react.useCallback)(async () => {
+      if (!audioChunksRef.current.length)
+        return;
+      if (!isRecordingRef.current)
+        return;
+      const state = rollingStateRef.current;
+      if (state.inFlight) {
+        state.pending = true;
+        return;
+      }
+      const blob = new Blob(audioChunksRef.current, {
+        type: recordingMimeTypeRef.current || "audio/webm"
+      });
+      if (blob.size < 2e3)
+        return;
+      const activeRecording = recordingSessionRef.current;
+      state.inFlight = true;
+      const seq = ++state.seq;
+      try {
+        const partial = await requestTranscription(blob);
+        if (!partial)
+          return;
+        if (activeRecording !== recordingSessionRef.current)
+          return;
+        if (seq >= state.latestApplied) {
+          state.latestApplied = seq;
+          applyLiveTranscript(partial);
+        }
+      } catch (error) {
+        console.error("Rolling transcription failed", error);
+      } finally {
+        state.inFlight = false;
+        if (state.pending) {
+          state.pending = false;
+          void runRollingTranscription();
+        }
+      }
+    }, [applyLiveTranscript, requestTranscription]);
+    const scheduleRollingTranscription = (0, import_react.useCallback)(() => {
+      if (!audioMode)
+        return;
+      if (rollingTimerRef.current) {
+        window.clearTimeout(rollingTimerRef.current);
+      }
+      rollingTimerRef.current = window.setTimeout(() => {
+        rollingTimerRef.current = null;
+        void runRollingTranscription();
+      }, 400);
+    }, [audioMode, runRollingTranscription]);
+    (0, import_react.useEffect)(() => {
+      return () => {
+        cancelRollingSchedule();
+      };
+    }, [cancelRollingSchedule]);
+    const finalizeTranscription = (0, import_react.useCallback)(() => {
+      cancelRollingSchedule();
+      resetRollingState();
+      wsFinalTextRef.current = "";
+      audioChunksRef.current = [];
+      recordingSessionRef.current += 1;
+      setLocalLiveDraft("");
+      liveDraftRef.current = "";
+      if (session?.mode === "friend") {
+        void pushDraft("");
+        if (myRole && myRole !== "audience") {
+          void fetch(`/api/sessions/${session.sessionId}/live-chunk`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ role: myRole, text: "" })
+          }).catch(() => {
+          });
+        }
+      }
+    }, [
+      cancelRollingSchedule,
+      myRole,
+      pushDraft,
+      resetRollingState,
+      session?.mode,
+      session?.sessionId
+    ]);
+    const stopRecording = (0, import_react.useCallback)(() => {
+      stopWebSpeech();
+      const recorder = mediaRecorderRef.current;
+      if (recorder && recorder.state !== "inactive") {
+        recorder.stop();
+      }
+      mediaRecorderRef.current = null;
+      const stream = mediaStreamRef.current;
+      if (stream) {
+        stream.getTracks().forEach((track) => track.stop());
+        mediaStreamRef.current = null;
+      }
+      isRecordingRef.current = false;
+      setIsRecording(false);
+      cancelRollingSchedule();
+    }, [cancelRollingSchedule, stopWebSpeech]);
+    const startRecording = (0, import_react.useCallback)(async () => {
+      if (!audioMode)
+        return;
+      if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+        setAudioCaptureSupported(false);
+        setStatusMessage("Audio recording not supported in this browser.");
+        return;
+      }
+      try {
+        setAutoSubmitRequested(false);
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        mediaStreamRef.current = stream;
+        let recorder;
+        try {
+          recorder = new MediaRecorder(stream, { mimeType: "audio/webm;codecs=opus" });
+        } catch {
+          recorder = new MediaRecorder(stream);
+        }
+        recordingMimeTypeRef.current = recorder.mimeType || "audio/webm";
+        audioChunksRef.current = [];
+        liveDraftRef.current = "";
+        setLocalLiveDraft("");
+        recordingSessionRef.current += 1;
+        resetRollingState();
+        cancelRollingSchedule();
+        const wsStarted = startWebSpeech();
+        recorder.ondataavailable = (event) => {
+          if (event.data?.size > 0) {
+            audioChunksRef.current.push(event.data);
+            if (!wsStarted)
+              scheduleRollingTranscription();
+          }
+        };
+        recorder.onerror = (event) => {
+          console.error("Recorder error", event);
+          audioChunksRef.current = [];
+          setStatusMessage("Recording error. Please try again.");
+          stopRecording();
+        };
+        recorder.onstop = () => {
+          cancelRollingSchedule();
+          void finalizeTranscription();
+        };
+        recorder.start(1e3);
+        mediaRecorderRef.current = recorder;
+        isRecordingRef.current = true;
+        setIsRecording(true);
+        if (session && !session.timer?.running && myRole && myRole !== "audience" && myRole === session.currentTurn) {
+          startUserTimer();
+        }
+      } catch (error) {
+        console.error("Failed to start recording", error);
+        setAudioCaptureSupported(false);
+        setStatusMessage("Microphone permission denied or unavailable.");
+      }
+    }, [
+      audioMode,
+      cancelRollingSchedule,
+      finalizeTranscription,
+      myRole,
+      resetRollingState,
+      scheduleRollingTranscription,
+      session,
+      startUserTimer,
+      startWebSpeech
+    ]);
+    const handleToggleRecording = (0, import_react.useCallback)(() => {
+      if (!audioMode || isTranscribing || !canControl)
+        return;
+      if (isRecording) {
+        stopRecording();
+      } else {
+        void startRecording();
+      }
+    }, [audioMode, canControl, isRecording, isTranscribing, startRecording, stopRecording]);
+    (0, import_react.useEffect)(() => {
+      if (!audioMode) {
+        stopRecording();
+        stopAiSpeech();
+        return;
+      }
+      const supported = typeof navigator !== "undefined" && !!navigator.mediaDevices?.getUserMedia && typeof MediaRecorder !== "undefined";
+      setAudioCaptureSupported(supported);
+      if (!supported) {
+        setStatusMessage("Audio recording not supported in this browser. Try Chrome desktop.");
+      }
+    }, [audioMode, stopAiSpeech, stopRecording]);
     const latestUserCoach = transcript.filter((s) => s.speechType === "coach-user").slice(-1)[0];
     const latestAiCoach = transcript.filter((s) => s.speechType === "coach-ai").slice(-1)[0];
-    const displayTranscript = transcript.filter((s) => !s.speechType?.startsWith("coach"));
+    const liveDraftSpeech = (0, import_react.useMemo)(() => {
+      if (session?.mode !== "friend")
+        return null;
+      if (!session.liveDrafts)
+        return null;
+      let entry = null;
+      for (const role of ["pro", "con"]) {
+        const liveDrafts = session.liveDrafts ?? {};
+        const content = liveDrafts[role];
+        if (content && content.trim()) {
+          if (!entry || role !== myRole) {
+            entry = { role, content };
+          }
+        }
+      }
+      if (!entry)
+        return null;
+      const speakerTag = entry.role === "con" ? "ai" : "user";
+      return {
+        id: `live-${entry.role}`,
+        speaker: speakerTag,
+        content: entry.content,
+        createdAt: Date.now(),
+        speechType: entry.role === "con" ? "live-con" : "live-pro"
+      };
+    }, [myRole, session?.liveDrafts, session?.mode]);
+    const localLiveSpeech = (0, import_react.useMemo)(() => {
+      if (!localLiveDraft.trim())
+        return null;
+      const speakerRole = session?.mode === "friend" ? myRole === "con" ? "con" : "pro" : session?.side ?? "pro";
+      const speakerTag = speakerRole === "con" ? "ai" : "user";
+      return {
+        id: "local-live",
+        speaker: speakerTag,
+        content: localLiveDraft,
+        createdAt: Date.now(),
+        speechType: speakerRole === "con" ? "live-con" : "live-pro"
+      };
+    }, [localLiveDraft, myRole, session?.mode, session?.side]);
+    const displayTranscript = (0, import_react.useMemo)(() => {
+      const base = transcript.filter((s) => !s.speechType?.startsWith("coach"));
+      const augmented = [...base];
+      if (liveDraftSpeech && session?.mode === "friend") {
+        const liveRole = liveDraftSpeech.speechType?.includes("live-con") ? "con" : "pro";
+        if (!myRole || liveRole !== myRole) {
+          augmented.push(liveDraftSpeech);
+        }
+      }
+      if (localLiveSpeech) {
+        augmented.push(localLiveSpeech);
+      }
+      return augmented;
+    }, [
+      liveDraftSpeech,
+      localLiveSpeech,
+      myRole,
+      session?.draft?.role,
+      session?.mode,
+      transcript
+    ]);
+    const speakerLabel = (0, import_react.useCallback)(
+      (speaker) => {
+        if (speaker === "user") {
+          return session?.mode === "friend" ? "Side 1" : "User";
+        }
+        if (speaker === "ai") {
+          return session?.mode === "friend" ? "Side 2" : "AI";
+        }
+        if (speaker === "judge") {
+          return "Coach";
+        }
+        return "Speaker";
+      },
+      [session?.mode]
+    );
     const handleSendSpeech = (0, import_react.useCallback)(async () => {
       if (!session || !input.trim() || isStreaming)
         return;
+      const role = session.mode === "friend" ? myRole : session.side;
+      if (!role || role === "audience") {
+        setStatusMessage("Join as Pro or Con to speak.");
+        return;
+      }
+      if (!isMyTurn) {
+        setStatusMessage("Please wait for your turn.");
+        return;
+      }
       const content = input.trim();
+      const expectAiReply = session.mode === "ai";
+      const speakerTag = role === "con" ? "ai" : "user";
       setInput("");
-      setUserTimerRunning(false);
-      setUserTimerRemaining(speechDuration);
+      setAutoSubmitRequested(false);
+      isRecordingRef.current = false;
       setIsRecording(false);
       const speech = {
         id: crypto.randomUUID(),
-        speaker: "user",
+        speaker: speakerTag,
         content,
         createdAt: Date.now()
       };
       setTranscript((prev) => [...prev, speech]);
-      setIsStreaming(true);
+      setIsStreaming(expectAiReply);
       void refreshTranscript();
+      if (session.mode === "friend" && (role === "pro" || role === "con")) {
+        void pushDraft("", role);
+        void fetch(`/api/sessions/${session.sessionId}/live-chunk`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ role, text: "" })
+        }).catch(() => {
+        });
+      }
       try {
         const resp = await fetch(`/api/sessions/${session.sessionId}/chat`, {
           method: "POST",
@@ -24753,9 +25420,12 @@
               side: session.side,
               difficulty: session.difficulty,
               coachingMode: session.coachingMode,
-              timeAllottedSeconds: speechDuration
+              timeAllottedSeconds: speechDuration,
+              mode: session.mode
             },
-            timeAllottedSeconds: speechDuration
+            timeAllottedSeconds: speechDuration,
+            role,
+            clientId
           })
         });
         if (!resp.ok) {
@@ -24763,36 +25433,80 @@
           throw new Error(errorPayload?.error ?? "Chat request failed");
         }
         const data = await resp.json();
-        if (!data.speech) {
-          throw new Error("Debate model returned no speech.");
+        if (expectAiReply) {
+          const aiSpeech = data.speech;
+          if (!aiSpeech) {
+            throw new Error("Debate model returned no speech.");
+          }
+          setTranscript((prev) => [...prev, aiSpeech]);
+          void speakAiReply(aiSpeech.content);
         }
-        setTranscript((prev) => [...prev, data.speech]);
-        speakAiReply(data.speech.content);
       } catch (err) {
         setStatusMessage(err.message);
       } finally {
         setIsStreaming(false);
+        submitUserTimer();
         await refreshTranscript();
       }
-    }, [input, session, isStreaming, speechDuration, speakAiReply, refreshTranscript]);
+    }, [
+      clientId,
+      input,
+      isMyTurn,
+      isStreaming,
+      myRole,
+      refreshTranscript,
+      session,
+      speakAiReply,
+      speechDuration,
+      submitUserTimer
+    ]);
     (0, import_react.useEffect)(() => {
-      if (!session || !userTimerRunning)
+      if (!session?.timer)
         return;
-      if (userTimerRemaining > 0)
+      if (session.timer.running)
         return;
-      if (isStreaming)
+      if (session.timer.remaining > 0)
         return;
+      if (!isMyTurn)
+        return;
+      if (isRecording) {
+        setAutoSubmitRequested(true);
+        stopRecording();
+        return;
+      }
+      if (isTranscribing) {
+        setAutoSubmitRequested(true);
+        return;
+      }
       if (!input.trim()) {
-        setUserTimerRunning(false);
+        setAutoSubmitRequested(false);
         return;
       }
       handleSendSpeech();
     }, [
-      session,
-      userTimerRunning,
-      userTimerRemaining,
+      handleSendSpeech,
       input,
+      isMyTurn,
+      isRecording,
+      isTranscribing,
+      session?.timer,
+      stopRecording
+    ]);
+    (0, import_react.useEffect)(() => {
+      if (!autoSubmitRequested)
+        return;
+      if (isRecording || isTranscribing || isStreaming)
+        return;
+      if (!input.trim())
+        return;
+      setAutoSubmitRequested(false);
+      handleSendSpeech();
+    }, [
+      autoSubmitRequested,
+      isRecording,
+      isTranscribing,
       isStreaming,
+      input,
       handleSendSpeech
     ]);
     const handleJudge = (0, import_react.useCallback)(async () => {
@@ -24813,7 +25527,7 @@
         setStatusMessage(err.message);
       }
     }, [session]);
-    const allowSend = hasSession && Boolean(input.trim()) && !isStreaming;
+    const allowSend = hasSession && Boolean(input.trim()) && !isStreaming && !isTranscribing && canControl;
     return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "app", children: [
       /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("header", { children: [
         /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [
@@ -24856,23 +25570,21 @@
                   }
                 )
               ] }),
-              /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", { children: [
-                /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Side" }),
+              form.mode === "ai" && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", { children: [
+                /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Your Side vs AI" }),
                 /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
                   "select",
                   {
                     value: form.side,
                     onChange: (e) => setForm((prev) => ({ ...prev, side: e.target.value })),
                     children: [
-                      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: "pro", children: "Pro" }),
-                      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: "con", children: "Con" }),
-                      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: "aff", children: "Affirmative" }),
-                      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: "neg", children: "Negative" })
+                      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: "pro", children: "Pro (Side 1)" }),
+                      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: "con", children: "Con (Side 2)" })
                     ]
                   }
                 )
               ] }),
-              /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", { children: [
+              form.mode === "ai" && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", { children: [
                 /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Difficulty" }),
                 /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
                   "select",
@@ -24888,7 +25600,7 @@
                 )
               ] })
             ] }),
-            /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", { className: "toggle", children: [
+            form.mode === "ai" && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", { className: "toggle", children: [
               /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
                 "input",
                 {
@@ -24899,7 +25611,41 @@
               ),
               /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Enable Coaching Mode" })
             ] }),
+            /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", { children: [
+              /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Opponent" }),
+              /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
+                "select",
+                {
+                  value: form.mode,
+                  onChange: (e) => setForm((prev) => ({ ...prev, mode: e.target.value })),
+                  children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: "ai", children: "Debate vs AI" }),
+                    /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: "friend", children: "Debate vs Friend (pass & play)" })
+                  ]
+                }
+              )
+            ] }),
             /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { type: "submit", children: hasSession ? "Restart" : "Create Session" })
+          ] }),
+          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("form", { className: "join-form", onSubmit: handleJoinSession, children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", { children: [
+            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Join existing session" }),
+            /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "join-row", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+                "input",
+                {
+                  type: "text",
+                  placeholder: "Paste session ID",
+                  value: joinCode,
+                  onChange: (e) => setJoinCode(e.target.value)
+                }
+              ),
+              /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { type: "submit", disabled: !joinCode.trim() || isJoining, children: isJoining ? "Joining\u2026" : "Join" })
+            ] })
+          ] }) }),
+          session && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "share-link", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Shareable link" }),
+            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { type: "text", readOnly: true, value: shareLink, onFocus: (e) => e.currentTarget.select() }),
+            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("small", { children: "Send this to your friend so they can open the same room." })
           ] })
         ] }),
         /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("section", { className: "panel control-panel", children: [
@@ -24933,16 +25679,33 @@
               )
             ] })
           ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "timer-grid", children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "timer-card", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "timer-label", children: "Your Timer" }),
-            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "timer-value", children: formatSeconds(userTimerRemaining) }),
-            /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "timer-actions", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { type: "button", onClick: startUserTimer, disabled: userTimerRunning, children: "Start" }),
-              /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { type: "button", onClick: pauseUserTimer, disabled: !userTimerRunning, children: "Pause" }),
-              /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { type: "button", onClick: resetUserTimer, children: "Reset" })
+          /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "timer-grid", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "timer-card", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "timer-label", children: "Your Timer" }),
+              /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "timer-value", children: session?.timer ? formatSeconds(session.timer.remaining) : formatSeconds(userTimerRemaining) }),
+              /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "timer-actions", children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+                "button",
+                {
+                  type: "button",
+                  onClick: startUserTimer,
+                  disabled: !canControl || session?.timer?.running || myRole !== session?.currentTurn,
+                  children: "Start"
+                }
+              ) }),
+              /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", { className: "timer-status", children: "Autosubmits when it hits 0. No manual pause/reset." })
             ] }),
-            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", { className: "timer-status", children: "Autosubmits when it hits 0." })
-          ] }) }),
+            session?.mode === "ai" && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "timer-card ai", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "timer-label", children: "AI Timer" }),
+              /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "timer-value", children: aiTimerRunning ? formatSeconds(aiTimerRemaining) : "Idle" }),
+              /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", { className: "timer-status", children: "Matching the estimated duration of the latest AI reply." }),
+              aiSpeaking && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { type: "button", className: "ghost", onClick: stopAiSpeech, children: "Stop AI Audio" })
+            ] })
+          ] }),
+          session?.mode === "friend" && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "speaker-card", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "timer-label", children: "Your Channel" }),
+            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("strong", { className: "speaker-role", children: myRole ? myRole === "audience" ? "Audience" : myRole === "pro" ? "Pro (Side 1)" : "Con (Side 2)" : "Not joined" }),
+            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", { className: "helper", children: myRole ? myRole === "audience" ? "Audience can observe only." : canControl ? "It's your turn." : "Waiting for the other side to finish." : "Choose Pro, Con, or Audience to participate." })
+          ] }),
           /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "audio-mode", children: [
             /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", { className: "toggle", children: [
               /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
@@ -24955,29 +25718,23 @@
               ),
               /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Enable Audio Mode" })
             ] }),
-            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", { className: "helper", children: audioMode ? speechRecognitionSupported ? "Use the mic button to dictate your speech. Replies stream out loud automatically." : "Browser speech recognition unavailable in this browser. Try Chrome on desktop." : "Toggle on for microphone dictation plus spoken AI replies." }),
+            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", { className: "helper", children: audioMode ? audioCaptureSupported ? isTranscribing ? "Transcribing your last speech with Workers AI..." : "Hold the mic button to record. We'll auto-transcribe and speak replies." : "Browser audio capture unavailable. Try Chrome desktop for mic support." : "Toggle on for Workers AI speech-to-text plus Cloudflare TTS replies." }),
             audioMode && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "audio-controls", children: [
               /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
                 "button",
                 {
                   type: "button",
                   onClick: handleToggleRecording,
-                  disabled: !speechRecognitionSupported,
+                  disabled: !audioCaptureSupported || isTranscribing || !canControl,
                   children: isRecording ? "Stop Recording" : "Start Recording"
                 }
               ),
               /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: `recording-dot ${isRecording ? "on" : ""}` }),
-              /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "recording-status", children: isRecording ? "Listening..." : "Ready" }),
-              aiSpeaking && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { type: "button", className: "ghost", onClick: stopAiSpeech, children: "Stop AI Audio" })
+              /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "recording-status", children: isRecording ? "Recording..." : isTranscribing ? "Transcribing..." : "Ready" })
             ] }),
-            audioMode && voices.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", { className: "voice-select", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Voice" }),
-              /* @__PURE__ */ (0, import_jsx_runtime.jsx)("select", { value: voiceName, onChange: (e) => setVoiceName(e.target.value), children: voices.map((voice) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("option", { value: voice.name, children: [
-                voice.name,
-                " (",
-                voice.lang,
-                ")"
-              ] }, voice.name)) })
+            audioMode && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", { className: "voice-select", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "TTS Voice" }),
+              /* @__PURE__ */ (0, import_jsx_runtime.jsx)("select", { value: ttsVoice, onChange: (e) => setTtsVoice(e.target.value), children: TTS_VOICES.map((voice) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: voice.value, children: voice.label }, voice.value)) })
             ] })
           ] })
         ] }),
@@ -24985,13 +25742,20 @@
           /* @__PURE__ */ (0, import_jsx_runtime.jsx)("h2", { children: "Transcript" }),
           /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "transcript", children: [
             displayTranscript.length === 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", { className: "empty", children: "No speeches yet. Start the round!" }),
-            displayTranscript.map((speech) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("article", { className: `speech ${speech.speaker}`, children: [
-              /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("header", { children: [
-                /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: speech.speaker.toUpperCase() }),
-                /* @__PURE__ */ (0, import_jsx_runtime.jsx)("time", { children: new Date(speech.createdAt).toLocaleTimeString() })
-              ] }),
-              /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", { children: speech.content })
-            ] }, speech.id))
+            displayTranscript.map((speech) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
+              "article",
+              {
+                className: `speech ${speech.speaker} ${speech.speechType?.startsWith("live") ? "live" : ""}`,
+                children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("header", { children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: speakerLabel(speech.speaker) }),
+                    speech.speechType?.startsWith("live") ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "live-pill", children: "Live" }) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)("time", { children: new Date(speech.createdAt).toLocaleTimeString() })
+                  ] }),
+                  /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", { children: speech.content })
+                ]
+              },
+              speech.id
+            ))
           ] }),
           /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "composer", children: [
             /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
@@ -25000,7 +25764,7 @@
                 placeholder: "Type your next argument...",
                 value: input,
                 onChange: (e) => setInput(e.target.value),
-                disabled: !session || isStreaming
+                disabled: !session || isStreaming || !canControl
               }
             ),
             /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "composer-actions", children: [
@@ -25013,29 +25777,58 @@
           /* @__PURE__ */ (0, import_jsx_runtime.jsx)("h2", { children: "Coach Corner" }),
           /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "coach-grid", children: [
             /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("article", { className: "coach-card", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime.jsx)("header", { children: "After Your Speech" }),
-              latestUserCoach ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
+              /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("header", { children: [
+                /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: session?.mode === "friend" ? "Side 1 Coach (Pro)" : "After Your Speech" }),
+                session?.mode === "friend" && myRole && myRole !== "audience" && myRole !== "con" && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+                  "button",
+                  {
+                    type: "button",
+                    className: "ghost",
+                    onClick: () => toggleCoachVisibility("side1"),
+                    children: coachVisibility.side1 ? "Hide tips" : "Show tips"
+                  }
+                )
+              ] }),
+              coachVisibility.side1 ? latestUserCoach ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
                 /* @__PURE__ */ (0, import_jsx_runtime.jsx)("ul", { children: (latestUserCoach.coachTips ?? []).map((tip, index) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("li", { children: tip }, index)) }),
                 latestUserCoach.nextAction && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", { className: "next-action", children: latestUserCoach.nextAction })
-              ] }) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", { className: "empty", children: "Share a speech to see feedback." })
+              ] }) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", { className: "empty", children: "Share a speech to see feedback." }) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", { className: "empty", children: "Coach tips hidden. Toggle to show them again." })
             ] }),
             /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("article", { className: "coach-card", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime.jsx)("header", { children: "After the AI Speech" }),
-              latestAiCoach ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
+              /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("header", { children: [
+                /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: session?.mode === "friend" ? "Side 2 Coach (Con)" : "After the AI Speech" }),
+                session?.mode === "friend" && myRole === "con" && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+                  "button",
+                  {
+                    type: "button",
+                    className: "ghost",
+                    onClick: () => toggleCoachVisibility("side2"),
+                    children: coachVisibility.side2 ? "Hide tips" : "Show tips"
+                  }
+                )
+              ] }),
+              coachVisibility.side2 ? latestAiCoach ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
                 /* @__PURE__ */ (0, import_jsx_runtime.jsx)("ul", { children: (latestAiCoach.coachTips ?? []).map((tip, index) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("li", { children: tip }, index)) }),
                 latestAiCoach.nextAction && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", { className: "next-action", children: latestAiCoach.nextAction })
-              ] }) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", { className: "empty", children: "Let the AI respond to unlock counter-strats." })
+              ] }) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", { className: "empty", children: session?.mode === "friend" ? "Log your friend's speech to unlock counter-strats." : "Let the AI respond to unlock counter-strats." }) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", { className: "empty", children: "Coach tips hidden. Toggle to show them again." })
             ] })
           ] })
         ] })
       ] }),
+      session?.mode === "friend" && session && !myRole && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "join-overlay", children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "join-overlay-card", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("h3", { children: "Select your channel" }),
+        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", { children: "Choose Pro (Side 1), Con (Side 2), or observe as Audience." }),
+        /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "join-overlay-buttons", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { type: "button", onClick: () => joinSessionAs("pro"), children: "Pro (Side 1)" }),
+          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { type: "button", onClick: () => joinSessionAs("con"), children: "Con (Side 2)" }),
+          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { type: "button", onClick: () => joinSessionAs("audience"), children: "Audience" })
+        ] })
+      ] }) }),
       judgeResult && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("section", { className: "panel judge-panel", children: [
         /* @__PURE__ */ (0, import_jsx_runtime.jsx)("h2", { children: "Judge Verdict" }),
         (() => {
-          const speakerLabels = {
-            side1: "You",
-            side2: "AI"
-          };
+          const isFriendMode2 = session?.mode === "friend";
+          const speakerLabels = isFriendMode2 ? { side1: "Side 1", side2: "Side 2" } : { side1: "You", side2: "AI" };
           const speakerOrder = ["side1", "side2"];
           const winnerLabel = speakerLabels[judgeResult.winner] ?? judgeResult.winner;
           return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
